@@ -60,6 +60,7 @@ ttk.Button(ventana, text="Mostrar ventas", width=30, command=mod.ventana_mostrar
 ttk.Button(ventana, text="Calcular total de ventas", width=30, command=mod.ventana_total).pack(pady=5)
 ttk.Button(ventana, text="Mostrar gráfica de ventas", width=30, command=mod.ventana_grafica).pack(pady=5)
 ttk.Button(ventana, text="Eliminar una venta", width=30, command=mod.ventana_eliminar).pack(pady=5)
+ttk.Button(ventana, text="Ventas en vivo (UDP)", width=30, command=mod.ventana_eventos_udp).pack(pady=5)
 ttk.Button(ventana, text="Salir", width=30, command=ventana.quit).pack(pady=12)
 
 ventana.mainloop()

@@ -1,3 +1,4 @@
+import queue
 import threading
 import tkinter as tk
 from pathlib import Path
@@ -7,11 +8,12 @@ import matplotlib.pyplot as plt
 import pandas as pd
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 
+from cliente_udp import EscuchaUDP, ping_udp
 from cliente_tcp import ClienteTCP, ErrorRed, ErrorServidor
 
 try:
     from playsound3 import playsound
-except ImportError:          
+except ImportError:          # el sonido es opcional: la tienda funciona sin él
     playsound = None
 
 RUTA_PROYECTO = Path(__file__).resolve().parent
@@ -32,6 +34,7 @@ def _error_red(e):
 def _sonar(nombre):
     archivo = AUDIOS.get(nombre)
     if playsound and archivo:
+        # en un hilo para que el sonido no congele la ventana
         threading.Thread(target=lambda: playsound(str(RUTA_AUDIO / archivo)), daemon=True).start()
 
 
@@ -155,3 +158,51 @@ def ventana_eliminar():
 
     ttk.Button(win, text="Eliminar", command=eliminar).pack(pady=15)
 
+
+
+def ventana_eventos_udp():
+    """Cliente UDP: muestra las ventas en vivo y cuenta paquetes perdidos/desordenados."""
+    win = tk.Toplevel()
+    win.title("Ventas en vivo (UDP)")
+    win.geometry("480x380")
+    win.configure(bg="lavender")
+
+    tk.Label(win, text="Ventas en vivo", font=("Arial", 12, "bold"), bg="lavender").pack(pady=(10, 2))
+    lbl_lat = tk.Label(win, text="Latencia UDP: ...", bg="lavender")
+    lbl_lat.pack()
+    lbl_stats = tk.Label(win, text="Recibidos: 0   Perdidos: 0   Desordenados: 0", bg="lavender")
+    lbl_stats.pack(pady=4)
+    lista = tk.Listbox(win, width=60, height=12)
+    lista.pack(padx=10, pady=6)
+
+    cola = queue.Queue()      # los hilos de red no tocan la interfaz: dejan mensajes en la cola
+    escucha = EscuchaUDP(al_evento=lambda e: cola.put(("evento", e)),
+                         al_estado=lambda s: cola.put(("stats", s))).iniciar()
+
+    def medir():
+        ms = ping_udp()
+        cola.put(("lat", ms))
+    threading.Thread(target=medir, daemon=True).start()
+
+    def vaciar():
+        try:
+            while True:
+                tipo, dato = cola.get_nowait()
+                if tipo == "evento":
+                    lista.insert(0, f"#{dato['seq']}  {dato.get('evento')}: {dato.get('producto')}  ${dato.get('precio')}")
+                elif tipo == "stats":
+                    lbl_stats.config(text="Recibidos: {recibidos}   Perdidos: {perdidos}   Desordenados: {desordenados}".format(**dato))
+                elif tipo == "lat":
+                    lbl_lat.config(text=f"Latencia UDP: {dato:.1f} ms" if dato is not None
+                                   else "Latencia UDP: sin respuesta (¿corre servidor_udp.py?)")
+        except queue.Empty:
+            pass
+        if win.winfo_exists():
+            win.after(200, vaciar)
+
+    def cerrar():
+        escucha.detener()
+        win.destroy()
+
+    win.protocol("WM_DELETE_WINDOW", cerrar)
+    vaciar()
