@@ -53,13 +53,13 @@ tk.Label(
     relief="solid",
     padx=5,
     pady=5
-).pack(pady=20)
+).pack(pady=12)
 
 ttk.Button(ventana, text="Registrar venta", width=30, command=mod.ventana_registrar).pack(pady=5)
 ttk.Button(ventana, text="Mostrar ventas", width=30, command=mod.ventana_mostrar).pack(pady=5)
 ttk.Button(ventana, text="Calcular total de ventas", width=30, command=mod.ventana_total).pack(pady=5)
 ttk.Button(ventana, text="Mostrar gráfica de ventas", width=30, command=mod.ventana_grafica).pack(pady=5)
 ttk.Button(ventana, text="Eliminar una venta", width=30, command=mod.ventana_eliminar).pack(pady=5)
-ttk.Button(ventana, text="Salir", width=30, command=ventana.quit).pack(pady=20)
+ttk.Button(ventana, text="Salir", width=30, command=ventana.quit).pack(pady=12)
 
 ventana.mainloop()

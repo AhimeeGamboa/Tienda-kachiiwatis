@@ -1,153 +1,134 @@
-#librerías
-import pandas as pd
-import matplotlib.pyplot as plt
-from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+import threading
 import tkinter as tk
-from tkinter import ttk, messagebox
-import os
-from PIL import Image, ImageTk
-import random
-from playsound3 import playsound
 from pathlib import Path
+from tkinter import ttk, messagebox
+
+import matplotlib.pyplot as plt
+import pandas as pd
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+
+from cliente_tcp import ClienteTCP, ErrorRed, ErrorServidor
+
+try:
+    from playsound3 import playsound
+except ImportError:          
+    playsound = None
 
 RUTA_PROYECTO = Path(__file__).resolve().parent
 RUTA_AUDIO = RUTA_PROYECTO / "audio"
 
-#diccionario de productos
-chiikawas = [
-    {"id": 1, "nombre": "Chiikawa", "precio": 287.92},
-    {"id": 2, "nombre": "Hachiware", "precio": 287.92},
-    {"id": 3, "nombre": "Usagi", "precio": 287.92},
-    {"id": 4, "nombre": "Kuri Manju", "precio": 287.92},
-    {"id": 5, "nombre": "Rakko", "precio": 287.92},
-    {"id": 6, "nombre": "Momonga", "precio": 287.92}
-]
+cliente = ClienteTCP()
 
-#archivo para lista de compras
-archivo = RUTA_PROYECTO / "ventas.txt"
+AUDIOS = {
+    "Usagi": "usagi.mp3", "Hachiware": "hachiware.mp3", "Chiikawa": "chiikawa.mp3",
+    "Momonga": "momonga.mp3", "Kuri Manju": "Kurimanju.mp3", "Rakko": "rakko.mp3",
+}
 
 
-def cargar_df():
-    if not os.path.exists(archivo) or os.path.getsize(archivo) == 0:
-        return pd.DataFrame(columns=["nombre", "precio"])
-    return pd.read_csv(archivo, header=None, names=["nombre", "precio"])
+def _error_red(e):
+    messagebox.showerror("Error de red", f"{e}\n\n¿Está corriendo servidor_tcp.py?")
 
-def guardar_df(df):
-    df.to_csv(archivo, index=False, header=False)
+
+def _sonar(nombre):
+    archivo = AUDIOS.get(nombre)
+    if playsound and archivo:
+        threading.Thread(target=lambda: playsound(str(RUTA_AUDIO / archivo)), daemon=True).start()
+
 
 def ventana_registrar():
+    try:
+        productos = cliente.productos()
+    except (ErrorRed, ErrorServidor) as e:
+        return _error_red(e)
+
     win = tk.Toplevel()
     win.title("Registrar Venta")
     win.geometry("350x250")
     win.configure(bg="khaki")
-
     tk.Label(win, text="Selecciona un producto:", font=("Arial", 12), bg="khaki").pack(pady=10)
 
-    opciones = [c["nombre"] for c in chiikawas]
+    opciones = [c["nombre"] for c in productos]
     seleccion = tk.StringVar(value=opciones[0])
-
     ttk.OptionMenu(win, seleccion, opciones[0], *opciones).pack(pady=5)
 
     def registrar():
         nombre = seleccion.get()
-        precio = next(c["precio"] for c in chiikawas if c["nombre"] == nombre)
-        
-        df = cargar_df()
-        df.loc[len(df)] = [nombre, precio]
-        guardar_df(df)
-
+        try:
+            cliente.registrar(nombre)
+        except (ErrorRed, ErrorServidor) as e:
+            return _error_red(e)
         messagebox.showinfo("Venta Registrada", f"✔ Venta: {nombre}")
         win.destroy()
-
-        audios = {
-                "Usagi": "usagi.mp3",
-                "Hachiware": "hachiware.mp3",
-                "Chiikawa": "chiikawa.mp3",
-                "Momonga": "momonga.mp3",
-                "Kuri Manju": "Kurimanju.mp3",
-                "Rakko": "rakko.mp3"
-            }
-
-        nombre_audio = audios.get(nombre)
-
-        if nombre_audio:
-            playsound(str(RUTA_AUDIO / nombre_audio))
+        _sonar(nombre)
 
     ttk.Button(win, text="Registrar", command=registrar).pack(pady=20)
 
 
 def ventana_mostrar():
-    df = cargar_df()
-    if df.empty:
+    try:
+        resumen = cliente.resumen()
+    except (ErrorRed, ErrorServidor) as e:
+        return _error_red(e)
+    if not resumen:
         messagebox.showwarning("Sin ventas", "No hay ventas registradas.")
         return
 
-    tabla = df.groupby("nombre").agg(
-        cantidad=("nombre", "count"),
-        precio_unit=("precio", "mean"),
-        total=("precio", "sum")
-    )
-
+    tabla = pd.DataFrame(resumen).set_index("nombre")[["cantidad", "precio_unit", "total"]]
     win = tk.Toplevel()
     win.title("Lista de Ventas")
     win.geometry("400x350")
     win.configure(bg="peach puff")
-
     txt = tk.Text(win, width=50, height=15)
     txt.pack(pady=10)
-
     txt.insert(tk.END, "✦ Lista de Ventas Agrupadas ✦\n\n")
     txt.insert(tk.END, tabla.to_string())
     txt.config(state="disabled")
 
-def ventana_total():
-    df = cargar_df()
 
-    if df.empty:
+def ventana_total():
+    try:
+        t = cliente.total()
+        hay_ventas = bool(cliente.ventas())
+    except (ErrorRed, ErrorServidor) as e:
+        return _error_red(e)
+    if not hay_ventas:
         messagebox.showwarning("Sin ventas", "No hay ventas registradas.")
         return
-
-    subtotal = df["precio"].sum()
-    descuento = subtotal * 0.10 if subtotal > 1000 else 0
-    total = subtotal - descuento
-
     messagebox.showinfo("Total de Ventas",
-                        f"Subtotal: ${subtotal:.2f}\n"
-                        f"Descuento: ${descuento:.2f}\n"
-                        f"Total: ${total:.2f}")
+                        f"Subtotal: ${t['subtotal']:.2f}\n"
+                        f"Descuento: ${t['descuento']:.2f}\n"
+                        f"Total: ${t['total']:.2f}")
+
 
 def ventana_grafica():
-#lista 
-    df = cargar_df()
-    if df.empty:
+    try:
+        resumen = cliente.resumen()
+    except (ErrorRed, ErrorServidor) as e:
+        return _error_red(e)
+    if not resumen:
         messagebox.showwarning("Sin ventas", "No hay ventas para graficar.")
         return
-
-    tabla = df.groupby("nombre")["precio"].sum()
 
     win = tk.Toplevel()
     win.title("Gráfica de Ventas")
     win.geometry("600x400")
-
     figura = plt.Figure(figsize=(6, 4))
     ax = figura.add_subplot(111)
-
-    ax.pie(
-        tabla.values,
-        labels=tabla.index,
-        autopct='%1.1f%%',
-        startangle=90,
-        colors=['mistyrose', 'steelblue', 'palegreen', 'mediumpurple', 'khaki', 'cornsilk' ]
-    )
+    ax.pie([r["total"] for r in resumen], labels=[r["nombre"] for r in resumen],
+           autopct='%1.1f%%', startangle=90,
+           colors=['mistyrose', 'steelblue', 'palegreen', 'mediumpurple', 'khaki', 'cornsilk'])
     ax.set_title("Ventas por Producto")
-
     canvas = FigureCanvasTkAgg(figura, master=win)
     canvas.draw()
     canvas.get_tk_widget().pack()
 
+
 def ventana_eliminar():
-    df = cargar_df()
-    if df.empty:
+    try:
+        ventas = cliente.ventas()
+    except (ErrorRed, ErrorServidor) as e:
+        return _error_red(e)
+    if not ventas:
         messagebox.showwarning("Sin ventas", "No hay ventas registradas.")
         return
 
@@ -155,25 +136,22 @@ def ventana_eliminar():
     win.title("Eliminar Venta")
     win.geometry("400x300")
     win.configure(bg="cornflower blue")
-
     tk.Label(win, text="Selecciona una venta a eliminar:", font=("Arial", 12), bg="cornflower blue").pack(pady=10)
-
     lista = tk.Listbox(win, width=50, height=10)
     lista.pack()
-
-    for i, row in df.iterrows():
-        lista.insert(tk.END, f"{i+1}. {row['nombre']} — ${row['precio']}")
+    for i, v in enumerate(ventas):
+        lista.insert(tk.END, f"{i+1}. {v['nombre']} — ${v['precio']}")
 
     def eliminar():
         seleccion = lista.curselection()
         if not seleccion:
             return messagebox.showerror("Error", "Debes seleccionar una venta.")
-
-        index = seleccion[0]
-        df2 = df.drop(df.index[index])
-        guardar_df(df2)
-
+        try:
+            cliente.eliminar(seleccion[0])
+        except (ErrorRed, ErrorServidor) as e:
+            return _error_red(e)
         messagebox.showinfo("Eliminado", "Venta eliminada correctamente.")
         win.destroy()
 
     ttk.Button(win, text="Eliminar", command=eliminar).pack(pady=15)
+
